@@ -31,7 +31,9 @@
   ],
   "scripts": {
     "build": "tsup",
-    "dev": "tsup --watch"
+    "dev": "tsup --watch",
+    "prepack": "node scripts/manage-template-symlinks.mjs",
+    "postpack": "node scripts/manage-template-symlinks.mjs --restore"
   },
   "dependencies": {
     "picocolors": "^1.1.0",
