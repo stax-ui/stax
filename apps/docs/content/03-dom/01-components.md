@@ -168,6 +168,8 @@ yield* ThemeRoot({ color: "teal" },
 
 `provide(service)` closes over impl's children by default. For one-off provisions that don't warrant a reusable container, the standalone `provide(Tag, value, ...children)` function from `@stax-ui/dom` still works — reach for `container.provides` when the provider itself is something you want to call like any other element.
 
+For compounds where a child needs to publish information *back up* to its siblings — a `Label` that needs to know the `Control`'s id, a `Control` that needs to know whether a `Description` sibling exists — `container.provides` is top-down, so it can't help. Reach for [Sibling Coordination](/docs/04-reactivity/05-sibling-coordination) and `defineBarrier` instead.
+
 ### Providing Multiple Services
 
 Pass a record of label-to-Tag entries. Impl receives a matching `provide({ label: service, ... })` closure, and every Tag's `Identifier` unions into the factory's Provides slot:
