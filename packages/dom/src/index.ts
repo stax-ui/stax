@@ -36,10 +36,6 @@ export * from "@stax-ui/core";
 // DOM Renderer
 export { DOMRenderer, DOMRendererLive } from "./Render/DOMRenderer.js";
 
-// Sibling-coordination primitive for compound components.
-export { defineBarrier, BarrierAbandoned } from "./Barrier.js";
-export type { Barrier, BarrierFactory } from "./Barrier.js";
-
 // Re-export commonly used items from Element for convenience
 export { $, bindElementToRef, ref } from "./Element/index.js";
 export type {

@@ -1,3 +1,12 @@
+// Barrier - sibling-coordination primitive for compound components
+export {
+  defineBarrier,
+  BarrierAbandoned,
+  type Barrier,
+  type BarrierFactory,
+  type BarrierTag,
+} from "./Barrier.js";
+
 // Readable - exports both the interface type and namespace (declaration merging)
 export {
   Readable,

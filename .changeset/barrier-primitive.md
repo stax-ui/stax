@@ -1,8 +1,11 @@
 ---
-"@stax-ui/dom": minor
+"@stax-ui/core": minor
 ---
 
 `defineBarrier` — a sibling-coordination primitive for compound components.
+
+Lives in `@stax-ui/core` (platform-agnostic) and is re-exported by
+`@stax-ui/dom` for existing import paths.
 
 ### Why
 

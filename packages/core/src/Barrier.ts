@@ -16,9 +16,14 @@
  * contributes up front, read what the siblings contributed, and then
  * emit its DOM in one pass.
  *
+ * Renderer-agnostic: lives in `@stax-ui/core` and is re-exported by
+ * `@stax-ui/dom` through its platform-neutral barrel. Compound libraries
+ * that target non-DOM renderers (future RN, native) use the same
+ * primitive.
+ *
  * @example
  * ```ts
- * import { defineBarrier } from "@stax-ui/dom";
+ * import { defineBarrier } from "@stax-ui/core";
  *
  * const FieldBarrier = defineBarrier<{
  *   controlId: string;
@@ -134,7 +139,7 @@ export interface BarrierFactory<S> {
  * identifier. Pick something stable across versions.
  */
 export const defineBarrier = <S>(name: string): BarrierFactory<S> => {
-  class Tag extends Context.Tag(`@stax-ui/dom/Barrier/${name}`)<
+  class Tag extends Context.Tag(`@stax-ui/core/Barrier/${name}`)<
     Tag,
     Barrier<S>
   >() {}
