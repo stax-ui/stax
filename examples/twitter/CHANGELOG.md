@@ -1,5 +1,13 @@
 # twitter-demo
 
+## 0.0.22
+
+### Patch Changes
+
+- @stax-ui/dom@0.16.1
+- @stax-ui/form@0.2.9
+- @stax-ui/router@0.6.7
+
 ## 0.0.21
 
 ### Patch Changes

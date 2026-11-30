@@ -1,5 +1,13 @@
 # media-player
 
+## 0.0.9
+
+### Patch Changes
+
+- Updated dependencies [7a9ba7e]
+  - @stax-ui/core@0.10.0
+  - @stax-ui/dom@0.16.1
+
 ## 0.0.8
 
 ### Patch Changes

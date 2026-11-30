@@ -1,5 +1,14 @@
 # router-demo
 
+## 0.0.21
+
+### Patch Changes
+
+- Updated dependencies [7a9ba7e]
+  - @stax-ui/core@0.10.0
+  - @stax-ui/dom@0.16.1
+  - @stax-ui/router@0.6.7
+
 ## 0.0.20
 
 ### Patch Changes
