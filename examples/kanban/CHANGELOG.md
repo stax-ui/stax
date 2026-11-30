@@ -1,5 +1,12 @@
 # kanban
 
+## 0.0.20
+
+### Patch Changes
+
+- @stax-ui/dom@0.16.1
+- @stax-ui/form@0.2.9
+
 ## 0.0.19
 
 ### Patch Changes

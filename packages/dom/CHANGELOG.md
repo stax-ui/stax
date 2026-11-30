@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.16.1
+
+### Patch Changes
+
+- Updated dependencies [7a9ba7e]
+  - @stax-ui/core@0.10.0
+
 ## 0.16.0
 
 ### Minor Changes

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.10
+
+### Patch Changes
+
+- Sync templates with latest workspace versions.
+
 ## 0.2.7
 
 ### Patch Changes

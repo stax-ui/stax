@@ -1,5 +1,11 @@
 # todo-app
 
+## 0.0.20
+
+### Patch Changes
+
+- @stax-ui/dom@0.16.1
+
 ## 0.0.19
 
 ### Patch Changes

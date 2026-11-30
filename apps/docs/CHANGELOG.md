@@ -1,5 +1,12 @@
 # docs
 
+## 0.0.57
+
+### Patch Changes
+
+- @stax-ui/dom@0.16.1
+- @stax-ui/router@0.6.7
+
 ## 0.0.56
 
 ### Patch Changes

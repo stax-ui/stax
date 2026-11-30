@@ -9,8 +9,8 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@stax-ui/dom": "^0.16.0",
-    "@stax-ui/router": "^0.6.6",
+    "@stax-ui/dom": "^0.16.1",
+    "@stax-ui/router": "^0.6.7",
     "effect": "^3.19.13"
   },
   "devDependencies": {
