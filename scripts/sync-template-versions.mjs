@@ -150,6 +150,29 @@ const bumpCreateStaxUi = async () => {
   return { previous, next: pkg.version, path: pkgPath };
 };
 
+/**
+ * Prepend a `## <version>` entry to create-stax-ui's CHANGELOG.md so the
+ * changesets GitHub Action can locate it when generating the release PR
+ * body. Without an entry, `getChangelogEntry(changelog, version)` can't
+ * find `## <version>` and falls back to including the whole file in the
+ * PR description — which is what produced the "old entries from months
+ * ago" surface in release PRs.
+ */
+const appendChangelogEntry = async (version) => {
+  const changelogPath = join(PACKAGES_DIR, "create-stax-ui", "CHANGELOG.md");
+  const raw = await readFile(changelogPath, "utf8");
+
+  const entry = `## ${version}\n\n### Patch Changes\n\n- Sync templates with latest workspace versions.\n`;
+
+  const headerMatch = raw.match(/^# Changelog\s*\n+/);
+  const [before, after] = headerMatch
+    ? [raw.slice(0, headerMatch[0].length), raw.slice(headerMatch[0].length)]
+    : ["# Changelog\n\n", raw];
+
+  await writeFile(changelogPath, `${before}${entry}\n${after}`, "utf8");
+  return changelogPath;
+};
+
 const main = async () => {
   const versions = await readWorkspaceVersions();
   const known = Object.entries(versions);
@@ -181,6 +204,11 @@ const main = async () => {
   const bumped = await bumpCreateStaxUi();
   console.log(
     `[sync-template-versions] Bumped create-stax-ui ${bumped.previous} → ${bumped.next} so the next publish ships the updated templates.`,
+  );
+
+  await appendChangelogEntry(bumped.next);
+  console.log(
+    `[sync-template-versions] Prepended ## ${bumped.next} entry to create-stax-ui/CHANGELOG.md.`,
   );
 };
 
