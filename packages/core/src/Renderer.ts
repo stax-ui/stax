@@ -281,6 +281,29 @@ export interface Renderer<Node> {
    * Returns a Slot with a marker node and methods to set/clear content.
    */
   readonly createSlot: () => Effect.Effect<Slot<Node>>;
+
+  /**
+   * Render `children` as concurrent sibling fibers under the current
+   * parent, resolving to their results in input order. Called by
+   * `combineChildren` when the host has indicated concurrent children
+   * are needed (e.g. inside a barrier subtree, via
+   * {@link ConcurrentChildrenCtx}).
+   *
+   * Non-hydration renderers (DOM mount, SSR) implement this as a plain
+   * `Effect.forEach(children, identity, { concurrency: "unbounded" })` —
+   * their `finalizeNode` is a no-op so they don't maintain any
+   * per-fiber cursor state, and `Effect.forEach` preserves result-array
+   * order regardless of fiber scheduling.
+   *
+   * The hydration renderer must do more work: before forking, it scans
+   * the current parent's `childNodes` to carve one cursor slice per
+   * input child, and hands each forked fiber its own parent-stack view
+   * positioned at the start of that child's slice. This keeps
+   * concurrent `createNode` calls from racing on a shared `childIndex`.
+   */
+  readonly renderConcurrent: <A, E, R>(
+    children: ReadonlyArray<Effect.Effect<A, E, R>>,
+  ) => Effect.Effect<ReadonlyArray<A>, E, R>;
 }
 
 /**

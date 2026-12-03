@@ -6,6 +6,7 @@
 import { Effect, Option, Stream } from "effect";
 
 import {
+  ConcurrentChildrenCtx,
   MergePropsCtx,
   Readable,
   RendererContext,
@@ -760,11 +761,31 @@ const combineChildren = <E, R>(
   if (children.length === 0) return Core.empty as Child<E, R>;
   if (children.length === 1) return children[0];
   return Effect.gen(function* () {
+    // Inside a barrier subtree, `collect` provides
+    // `ConcurrentChildrenCtx`: render siblings as forked fibers so
+    // every participant's `participate` write lands before any one
+    // of them hits `released` and fires release. Outside a barrier
+    // the service is absent and we keep today's sequential for-loop
+    // (zero fiber-fork overhead).
+    const concurrent = Option.isSome(
+      yield* Effect.serviceOption(ConcurrentChildrenCtx),
+    );
     const collected: ChildNode[] = [];
-    for (const child of children) {
-      const value = yield* child;
-      if (Array.isArray(value)) collected.push(...value);
-      else collected.push(value);
+    if (concurrent) {
+      const renderer = yield* RendererContext;
+      const results = yield* renderer.renderConcurrent(
+        children as ReadonlyArray<Effect.Effect<unknown, E, R>>,
+      );
+      for (const value of results) {
+        if (Array.isArray(value)) collected.push(...value);
+        else collected.push(value as ChildNode);
+      }
+    } else {
+      for (const child of children) {
+        const value = yield* child;
+        if (Array.isArray(value)) collected.push(...value);
+        else collected.push(value);
+      }
     }
     return collected;
   }) as Child<E, R>;

@@ -6,10 +6,13 @@ import {
   RendererContext,
   type BarrierAbandoned,
   type BarrierTag,
+  type LateParticipation,
 } from "@stax-ui/core";
 
 import { $ } from "./Element/index.js";
 import { DOMRendererLive } from "./Render/DOMRenderer.js";
+import { hydrate } from "./Render/hydrate/index.js";
+import { renderToString } from "./Render/server/index.js";
 import { makeIdGeneratorLayer, UniqueId } from "./UniqueId.js";
 
 // End-to-end exercise of `defineBarrier` (defined in @stax-ui/core)
@@ -33,16 +36,17 @@ describe("Barrier (Field compound e2e)", () => {
   const Label = (text: string) =>
     Effect.gen(function* () {
       const bar = yield* FieldBarrier.Tag;
-      const { controlId } = yield* bar.participate();
+      yield* bar.participate();
+      const { controlId } = yield* bar.released;
       return yield* $.label({ for: controlId }, text);
     });
 
   const Control = (attrs: { id?: string; type?: string }) =>
     Effect.gen(function* () {
       const bar = yield* FieldBarrier.Tag;
-      const info = yield* bar.participate(
-        attrs.id ? (s) => ({ ...s, controlId: attrs.id! }) : undefined,
-      );
+      if (attrs.id)
+        yield* bar.participate((s) => ({ ...s, controlId: attrs.id! }));
+      const info = yield* bar.released;
       return yield* $.input({
         id: info.controlId,
         type: attrs.type,
@@ -53,16 +57,14 @@ describe("Barrier (Field compound e2e)", () => {
   const Description = (text: string) =>
     Effect.gen(function* () {
       const bar = yield* FieldBarrier.Tag;
-      const { descId } = yield* bar.participate((s) => ({
-        ...s,
-        hasDescription: true,
-      }));
+      yield* bar.participate((s) => ({ ...s, hasDescription: true }));
+      const { descId } = yield* bar.released;
       return yield* $.p({ id: descId }, text);
     });
 
   type FieldChild = Effect.Effect<
     HTMLElement | SVGElement,
-    BarrierAbandoned,
+    BarrierAbandoned | LateParticipation,
     Scope.Scope | BarrierTag<FieldCtx> | RendererContext
   >;
 
@@ -126,5 +128,82 @@ describe("Barrier (Field compound e2e)", () => {
     // Label still correctly points at Control's auto-generated id.
     expect(label.getAttribute("for")).toBe(input.id);
     expect(input.id).toMatch(/^field-/);
+  });
+
+  it("participants under a layout $.div wrapper still wire across", async () => {
+    // The sequential-$.div trap: before concurrent children inside a
+    // barrier, `Label`'s read of `released` would fire release before
+    // `Control`'s `participate` ran, so `Control` would raise
+    // LateParticipation and the user-supplied id would be dropped.
+    // With concurrent children in a barrier subtree, both participants
+    // land their writes before any one of them hits `released`.
+    const root = await runRoot(
+      Root(
+        {},
+        $.div(
+          { class: "row" },
+          Label("Email"),
+          Control({ id: "signup-email", type: "email" }),
+        ),
+        Description("We'll never share it."),
+      ),
+    );
+
+    const label = root.querySelector("label")!;
+    const input = root.querySelector("input")!;
+    const desc = root.querySelector("p")!;
+
+    expect(label.getAttribute("for")).toBe("signup-email");
+    expect(input.id).toBe("signup-email");
+    expect(input.getAttribute("aria-describedby")).toBe(desc.id);
+    expect(root.querySelector("div.row")?.children).toHaveLength(2);
+  });
+
+  it("hydrates a Field with a layout wrapper without mismatching", async () => {
+    // Prove the hydration cursor-slice reservation lets concurrent
+    // sibling fibers walk an SSR'd tree without racing on childIndex.
+    // We SSR the exact shape from the previous test, drop it in the
+    // document, then hydrate — the attributes end up the same as in
+    // the client-mount pass.
+    const tree = () =>
+      Root(
+        {},
+        $.div(
+          { class: "row" },
+          Label("Email"),
+          Control({ id: "signup-email", type: "email" }),
+        ),
+        Description("We'll never share it."),
+      ).pipe(Effect.orDie);
+
+    const html = await Effect.runPromise(
+      Effect.scoped(renderToString(tree())).pipe(
+        Effect.provide(makeIdGeneratorLayer()),
+      ),
+    );
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    document.body.appendChild(container);
+
+    try {
+      const mismatches: string[] = [];
+      await hydrate(tree(), container, {
+        layers: makeIdGeneratorLayer(),
+        onMismatch: (msg) => mismatches.push(msg),
+      });
+
+      expect(mismatches).toEqual([]);
+
+      const label = container.querySelector("label")!;
+      const input = container.querySelector("input")!;
+      const desc = container.querySelector("p")!;
+
+      expect(label.getAttribute("for")).toBe("signup-email");
+      expect(input.id).toBe("signup-email");
+      expect(input.getAttribute("aria-describedby")).toBe(desc.id);
+    } finally {
+      document.body.removeChild(container);
+    }
   });
 });

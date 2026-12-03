@@ -1,7 +1,7 @@
 import { Effect, Exit, Ref } from "effect";
 import { describe, expect, it } from "vitest";
 
-import { defineBarrier } from "./Barrier.js";
+import { defineBarrier, LateParticipation } from "./Barrier.js";
 
 interface FieldShape {
   readonly controlId: string;
@@ -23,20 +23,20 @@ describe("Barrier", () => {
 
     const Label = Effect.gen(function* () {
       const bar = yield* Field.Tag;
-      const s = yield* bar.participate();
+      yield* bar.participate();
+      const s = yield* bar.released;
       return { tag: "label", saw: s } as const;
     });
     const Control = Effect.gen(function* () {
       const bar = yield* Field.Tag;
-      const s = yield* bar.participate();
+      yield* bar.participate();
+      const s = yield* bar.released;
       return { tag: "control", saw: s } as const;
     });
     const Description = Effect.gen(function* () {
       const bar = yield* Field.Tag;
-      const s = yield* bar.participate((prev) => ({
-        ...prev,
-        hasDescription: true,
-      }));
+      yield* bar.participate((prev) => ({ ...prev, hasDescription: true }));
+      const s = yield* bar.released;
       return { tag: "description", saw: s } as const;
     });
 
@@ -62,6 +62,7 @@ describe("Barrier", () => {
       Effect.gen(function* () {
         const bar = yield* Order.Tag;
         yield* bar.participate();
+        yield* bar.released;
         return i;
       }),
     );
@@ -78,7 +79,8 @@ describe("Barrier", () => {
 
     const Participator = Effect.gen(function* () {
       const bar = yield* B.Tag;
-      const s = yield* bar.participate((p) => ({ hits: p.hits + 1 }));
+      yield* bar.participate((p) => ({ hits: p.hits + 1 }));
+      const s = yield* bar.released;
       return s.hits;
     });
     const NonParticipator = Effect.succeed("done" as const);
@@ -91,15 +93,15 @@ describe("Barrier", () => {
     expect(result).toEqual(["done", 1, "done"]);
   });
 
-  it("supports a child that participates with no update", async () => {
-    const B = defineBarrier<{ n: number }>("NoUpdate");
+  it("a fiber that only reads released (no participate) still works", async () => {
+    const B = defineBarrier<{ n: number }>("ReadOnly");
 
     const result = await Effect.runPromise(
       B.collect(
         { n: 42 },
         Effect.gen(function* () {
           const bar = yield* B.Tag;
-          return yield* bar.participate();
+          return yield* bar.released;
         }),
       ),
     );
@@ -115,27 +117,30 @@ describe("Barrier", () => {
     expect(result).toEqual([]);
   });
 
-  it("second call to participate is a no-op but returns the final shape", async () => {
-    const B = defineBarrier<{ n: number }>("DoubleCall");
-    const observed: number[] = [];
+  it("participate is additive — multiple calls from one fiber all apply", async () => {
+    const B = defineBarrier<{ n: number }>("Additive");
 
     const Repeat = Effect.gen(function* () {
       const bar = yield* B.Tag;
-      const a = yield* bar.participate((s) => ({ n: s.n + 1 }));
-      const b = yield* bar.participate((s) => ({ n: s.n + 100 })); // ignored
-      observed.push(a.n, b.n);
-      return b;
+      yield* bar.participate((s) => ({ n: s.n + 1 }));
+      yield* bar.participate((s) => ({ n: s.n + 100 }));
+      const s = yield* bar.released;
+      return s.n;
     });
     const Other = Effect.gen(function* () {
       const bar = yield* B.Tag;
       yield* bar.participate((s) => ({ n: s.n + 10 }));
+      const s = yield* bar.released;
+      return s.n;
     });
 
-    await Effect.runPromise(B.collect({ n: 0 }, Repeat, Other));
+    const [r1, r2] = await Effect.runPromise(
+      B.collect({ n: 0 }, Repeat, Other),
+    );
 
-    // Final n is 1 (Repeat) + 10 (Other) = 11. Repeat's second
-    // participate must not add 100 or be counted as a new sibling.
-    expect(observed).toEqual([11, 11]);
+    // Final n = 0 + 1 + 100 + 10 = 111. Both fibers see the same shape.
+    expect(r1).toBe(111);
+    expect(r2).toBe(111);
   });
 
   it("multiple patches compose through the reducer", async () => {
@@ -144,15 +149,14 @@ describe("Barrier", () => {
     const tagger = (t: string) =>
       Effect.gen(function* () {
         const bar = yield* B.Tag;
-        return yield* bar.participate((s) => ({ tags: [...s.tags, t] }));
+        yield* bar.participate((s) => ({ tags: [...s.tags, t] }));
+        return yield* bar.released;
       });
 
     const result = await Effect.runPromise(
       B.collect({ tags: [] }, tagger("a"), tagger("b"), tagger("c")),
     );
 
-    // Every child sees all tags — order between them is a race, but the
-    // set is deterministic.
     for (const r of result) {
       expect(new Set(r.tags)).toEqual(new Set(["a", "b", "c"]));
       expect(r.tags).toHaveLength(3);
@@ -165,7 +169,8 @@ describe("Barrier", () => {
     const Fail = Effect.fail("boom" as const);
     const Sibling = Effect.gen(function* () {
       const bar = yield* B.Tag;
-      return yield* bar.participate();
+      yield* bar.participate();
+      return yield* bar.released;
     });
 
     const exit = await Effect.runPromiseExit(
@@ -181,7 +186,8 @@ describe("Barrier", () => {
 
     const InnerChild = Effect.gen(function* () {
       const b = yield* Inner.Tag;
-      return yield* b.participate((s) => ({ seen: s.seen + "-inner" }));
+      yield* b.participate((s) => ({ seen: s.seen + "-inner" }));
+      return yield* b.released;
     });
 
     const OuterChild = Effect.gen(function* () {
@@ -192,9 +198,8 @@ describe("Barrier", () => {
         InnerChild,
         InnerChild,
       );
-      const outerShape = yield* b.participate((s) => ({
-        seen: s.seen + "-outer",
-      }));
+      yield* b.participate((s) => ({ seen: s.seen + "-outer" }));
+      const outerShape = yield* b.released;
       return { inner: innerResults, outer: outerShape };
     });
 
@@ -213,9 +218,6 @@ describe("Barrier", () => {
   });
 
   it("runs children concurrently, not sequentially", async () => {
-    // If children ran sequentially, child 1 would park forever waiting
-    // for siblings that haven't been started yet. If this test finishes
-    // at all, concurrency is working.
     const B = defineBarrier<{ n: number }>("Concurrent");
 
     const started = await Effect.runPromise(Ref.make(0));
@@ -223,7 +225,8 @@ describe("Barrier", () => {
     const child = Effect.gen(function* () {
       yield* Ref.update(started, (n) => n + 1);
       const bar = yield* B.Tag;
-      return yield* bar.participate();
+      yield* bar.participate();
+      return yield* bar.released;
     });
 
     await Effect.runPromise(
@@ -232,5 +235,74 @@ describe("Barrier", () => {
 
     const count = await Effect.runPromise(Ref.get(started));
     expect(count).toBe(5);
+  });
+
+  it("a descendant below a direct child can participate", async () => {
+    // Nested participants are the whole point of the split-participate
+    // API. Here a shared participate call from a deep fiber reaches the
+    // same shared shape as the direct child's own call.
+    const B = defineBarrier<{ parts: readonly string[] }>("Nested");
+
+    const deepRegister = (label: string) =>
+      Effect.gen(function* () {
+        const bar = yield* B.Tag;
+        yield* bar.participate((s) => ({ parts: [...s.parts, label] }));
+      });
+
+    const DirectChild = Effect.gen(function* () {
+      const bar = yield* B.Tag;
+      yield* bar.participate((s) => ({ parts: [...s.parts, "self"] }));
+      // Register two deeper facts before parking.
+      yield* deepRegister("deep-a");
+      yield* deepRegister("deep-b");
+      return yield* bar.released;
+    });
+
+    const result = await Effect.runPromise(
+      B.collect({ parts: [] }, DirectChild),
+    );
+
+    expect(new Set(result[0].parts)).toEqual(
+      new Set(["self", "deep-a", "deep-b"]),
+    );
+  });
+
+  it("participate after release fails with LateParticipation", async () => {
+    // The structural footgun ask 2 was complaining about: a second
+    // participant whose turn doesn't come until after release should
+    // fail loudly instead of silently dropping its update.
+    const B = defineBarrier<{ n: number }>("Late");
+
+    const EarlyRelease = Effect.gen(function* () {
+      const bar = yield* B.Tag;
+      yield* bar.participate((s) => ({ n: s.n + 1 }));
+      return yield* bar.released;
+    });
+
+    const LatecomerParent = Effect.gen(function* () {
+      // Simulate a sequential container by awaiting the first fiber
+      // first, so our participate call happens *after* release.
+      const bar = yield* B.Tag;
+      yield* bar.released;
+      yield* bar.participate((s) => ({ n: s.n + 100 }));
+      return 0;
+    });
+
+    const exit = await Effect.runPromiseExit(
+      B.collect({ n: 0 }, EarlyRelease, LatecomerParent),
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (Exit.isFailure(exit)) {
+      const err = exit.cause.toJSON() as { failure?: unknown };
+      // Flattened cause carries the LateParticipation instance.
+      expect(JSON.stringify(err)).toContain("LateParticipation");
+    }
+  });
+
+  it("LateParticipation carries the barrier name", () => {
+    const err = new LateParticipation("MyField");
+    expect(err._tag).toBe("LateParticipation");
+    expect(err.name).toBe("MyField");
   });
 });

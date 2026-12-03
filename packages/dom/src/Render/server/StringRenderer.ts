@@ -236,6 +236,11 @@ export const StringRenderer: Renderer<VNode> = {
 
   exitSentinelAnchor: () => Effect.void,
 
+  renderConcurrent: <A, E, R>(
+    children: ReadonlyArray<Effect.Effect<A, E, R>>,
+  ): Effect.Effect<ReadonlyArray<A>, E, R> =>
+    Effect.forEach(children, (c) => c, { concurrency: "unbounded" }),
+
   createSlot: () =>
     Effect.sync((): Slot<VNode> => {
       const marker = vComment("stax-slot");
