@@ -147,6 +147,11 @@ export const DOMRenderer: Renderer<Node> = {
 
   exitSentinelAnchor: () => Effect.void,
 
+  renderConcurrent: <A, E, R>(
+    children: ReadonlyArray<Effect.Effect<A, E, R>>,
+  ): Effect.Effect<ReadonlyArray<A>, E, R> =>
+    Effect.forEach(children, (c) => c, { concurrency: "unbounded" }),
+
   createSlot: () =>
     Effect.sync((): Slot<Node> => {
       // Use a fragment to hold marker and initial content before DOM insertion

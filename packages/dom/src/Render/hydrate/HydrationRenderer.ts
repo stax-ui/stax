@@ -2,11 +2,46 @@
  * Hydration renderer that attaches to existing DOM using tree walking.
  */
 
-import { Effect, Stream } from "effect";
+import { Effect, FiberRef, Stream } from "effect";
 
 import { Readable, type Renderer, type Slot } from "@stax-ui/core";
 
 import type { HydrateOptions } from "./index.js";
+
+/**
+ * One frame of the hydration walker's parent stack. `childIndex` is
+ * where the next `createNode` / `createTextNode` / etc. should start
+ * scanning in `parent.childNodes`.
+ */
+interface Frame {
+  readonly parent: Node;
+  readonly childIndex: number;
+}
+
+const topOf = (stack: readonly Frame[]): Frame => stack[stack.length - 1];
+
+const replaceTop = (
+  stack: readonly Frame[],
+  frame: Frame,
+): readonly Frame[] => {
+  const next = stack.slice(0, -1) as Frame[];
+  next.push(frame);
+  return next;
+};
+
+const advanceTop = (
+  stack: readonly Frame[],
+  childIndex: number,
+): readonly Frame[] =>
+  replaceTop(stack, { parent: topOf(stack).parent, childIndex });
+
+const push = (stack: readonly Frame[], frame: Frame): readonly Frame[] => {
+  const next = stack.slice() as Frame[];
+  next.push(frame);
+  return next;
+};
+
+const pop = (stack: readonly Frame[]): readonly Frame[] => stack.slice(0, -1);
 
 /**
  * Context for tracking current hydration state.
@@ -38,13 +73,14 @@ export const createHydrationRenderer = (
       }
     });
 
-  // Stack to track parent context during hydration
-  // Each entry is [parent, childIndex]
-  const parentStack: Array<{ parent: Node; childIndex: number }> = [
+  // Parent stack lives in a FiberRef so concurrent sibling fibers
+  // (forked by `renderConcurrent`) each get their own view. Updates
+  // are immutable — every mutation produces a new array so a fiber's
+  // writes never bleed into a sibling that inherited the same
+  // reference at fork time.
+  const parentStackRef = FiberRef.unsafeMake<readonly Frame[]>([
     { parent: container, childIndex: 0 },
-  ];
-
-  const getCurrentContext = () => parentStack[parentStack.length - 1];
+  ]);
 
   // Reactive hydration phase. Browser-only reactive values (Screen.match,
   // etc.) observe this to serve their SSR-safe fallback during the initial
@@ -70,29 +106,31 @@ export const createHydrationRenderer = (
   const renderer: Renderer<Node> = {
     environment: "dom-hydration",
     createNode: (type: string, namespace?: string) =>
-      Effect.sync(() => {
-        const ctx = getCurrentContext();
+      Effect.gen(function* () {
+        const stack = yield* FiberRef.get(parentStackRef);
+        const ctx = topOf(stack);
         const children = ctx.parent.childNodes;
         let node: Node | null = null;
+        let childIndex = ctx.childIndex;
 
         // Find the next element node of the expected type
-        while (ctx.childIndex < children.length) {
-          const child = children[ctx.childIndex];
+        while (childIndex < children.length) {
+          const child = children[childIndex];
           if (
             child.nodeType === Node.ELEMENT_NODE &&
             (child as Element).tagName.toLowerCase() === type
           ) {
             node = child;
-            ctx.childIndex++;
+            childIndex++;
             break;
           } else if (child.nodeType === Node.TEXT_NODE) {
             // Skip whitespace text nodes
             if (child.textContent?.trim() === "") {
-              ctx.childIndex++;
+              childIndex++;
               continue;
             }
           }
-          ctx.childIndex++;
+          childIndex++;
         }
 
         if (!node) {
@@ -106,8 +144,15 @@ export const createHydrationRenderer = (
             : document.createElement(type);
         }
 
-        // Push a new context for this element's children
-        parentStack.push({ parent: node, childIndex: 0 });
+        // Advance the current frame past the found node and push a new
+        // frame for its own children.
+        yield* FiberRef.set(
+          parentStackRef,
+          push(advanceTop(stack, childIndex), {
+            parent: node,
+            childIndex: 0,
+          }),
+        );
 
         return node;
       }),
@@ -118,17 +163,19 @@ export const createHydrationRenderer = (
     createFragment: () => Effect.sync(() => document.createDocumentFragment()),
 
     createTextNode: (text: string) =>
-      Effect.sync(() => {
-        const ctx = getCurrentContext();
+      Effect.gen(function* () {
+        const stack = yield* FiberRef.get(parentStackRef);
+        const ctx = topOf(stack);
         const children = ctx.parent.childNodes;
         let node: Node | null = null;
+        let childIndex = ctx.childIndex;
 
         // Find the next text node
-        while (ctx.childIndex < children.length) {
-          const child = children[ctx.childIndex];
+        while (childIndex < children.length) {
+          const child = children[childIndex];
           if (child.nodeType === Node.TEXT_NODE) {
             node = child;
-            ctx.childIndex++;
+            childIndex++;
             break;
           } else if (
             child.nodeType === Node.ELEMENT_NODE &&
@@ -137,11 +184,13 @@ export const createHydrationRenderer = (
           ) {
             // Reactive text is wrapped in a span
             node = child.firstChild ?? document.createTextNode(text);
-            ctx.childIndex++;
+            childIndex++;
             break;
           }
-          ctx.childIndex++;
+          childIndex++;
         }
+
+        yield* FiberRef.set(parentStackRef, advanceTop(stack, childIndex));
 
         if (!node) {
           // Fallback: create the text node
@@ -303,32 +352,23 @@ export const createHydrationRenderer = (
     }),
 
     finalizeNode: (node: Node) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         // Pop the context that was pushed by createNode for this element.
         // This must be called after the element's children have been processed,
         // so sibling elements are searched in the correct parent context.
-        if (
-          parentStack.length > 1 &&
-          parentStack[parentStack.length - 1].parent === node
-        ) {
-          parentStack.pop();
+        const stack = yield* FiberRef.get(parentStackRef);
+        if (stack.length > 1 && topOf(stack).parent === node) {
+          yield* FiberRef.set(parentStackRef, pop(stack));
         }
       }),
 
     pushHydrationParent: (node: Node) =>
-      Effect.sync(() => {
-        // Resume hydration inside `node`. Used by reconcile after a forked
-        // ControlCtx has walked to its containerElement — the container's
-        // own createElement already pushed and popped its stack frame
-        // (via createNode+finalizeNode), so the walker is one level too
-        // shallow when addSlot begins looking for slot nodes inside the
-        // container. Push a fresh frame at childIndex 0 so the next
-        // createNode call finds children in the right parent.
-        parentStack.push({ parent: node, childIndex: 0 });
-      }),
+      FiberRef.update(parentStackRef, (stack) =>
+        push(stack, { parent: node, childIndex: 0 }),
+      ),
 
     enterPreresolvedNode: (node: Node) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         // Fast path for ID-based container lookup: given a node resolved
         // via the hydration pre-index, do two things atomically:
         //   1. Advance the current parent's cursor past `node` so sibling
@@ -339,7 +379,8 @@ export const createHydrationRenderer = (
         // Replaces the `createNode(type) + pushHydrationParent(container)`
         // pair that the slow (positional-walk) path uses. The caller
         // already knows which node to use, so there's no sibling scan.
-        const ctx = getCurrentContext();
+        const stack = yield* FiberRef.get(parentStackRef);
+        const ctx = topOf(stack);
         const children = ctx.parent.childNodes;
         // Scan forward from the cursor to locate `node`. In well-formed
         // SSR, `node` is at or just past the current index — but there
@@ -348,17 +389,21 @@ export const createHydrationRenderer = (
         // end without finding `node`, treat it as a mismatch: leave the
         // cursor alone (callers can fall back) but still push the node
         // so children can hydrate against it.
+        let next = ctx.childIndex;
         for (let i = ctx.childIndex; i < children.length; i++) {
           if (children[i] === node) {
-            ctx.childIndex = i + 1;
+            next = i + 1;
             break;
           }
         }
-        parentStack.push({ parent: node, childIndex: 0 });
+        yield* FiberRef.set(
+          parentStackRef,
+          push(advanceTop(stack, next), { parent: node, childIndex: 0 }),
+        );
       }),
 
     enterSentinelAnchor: (start: Node) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         // Sentinel-anchored control: `start` is the `<!--$stax-N-->`
         // comment, resolved via the hydration pre-index. The slots this
         // control manages are *siblings* of the sentinel (not children),
@@ -366,11 +411,12 @@ export const createHydrationRenderer = (
         // leave the stack where it is. Subsequent createNode calls from
         // the control's slot renders scan forward in the same frame and
         // find the slot elements between `start` and the matching end.
-        const ctx = getCurrentContext();
+        const stack = yield* FiberRef.get(parentStackRef);
+        const ctx = topOf(stack);
         const children = ctx.parent.childNodes;
         for (let i = ctx.childIndex; i < children.length; i++) {
           if (children[i] === start) {
-            ctx.childIndex = i + 1;
+            yield* FiberRef.set(parentStackRef, advanceTop(stack, i + 1));
             return;
           }
         }
@@ -380,40 +426,45 @@ export const createHydrationRenderer = (
       }),
 
     exitSentinelAnchor: (end: Node) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         // Advance the current parent cursor past the end sentinel so
         // surrounding siblings resume walking from the correct position.
         // Paired with `enterSentinelAnchor(start)` at the start of the
         // control's initial sync.
-        const ctx = getCurrentContext();
+        const stack = yield* FiberRef.get(parentStackRef);
+        const ctx = topOf(stack);
         const children = ctx.parent.childNodes;
         for (let i = ctx.childIndex; i < children.length; i++) {
           if (children[i] === end) {
-            ctx.childIndex = i + 1;
+            yield* FiberRef.set(parentStackRef, advanceTop(stack, i + 1));
             return;
           }
         }
       }),
 
-    createSlot: () =>
-      Effect.sync((): Slot<Node> => {
-        const ctx = getCurrentContext();
+    createSlot: (): Effect.Effect<Slot<Node>> =>
+      Effect.gen(function* () {
+        const stack = yield* FiberRef.get(parentStackRef);
+        const ctx = topOf(stack);
         const children = ctx.parent.childNodes;
         let marker: Comment | null = null;
+        let childIndex = ctx.childIndex;
 
         // Find an existing comment marker
-        while (ctx.childIndex < children.length) {
-          const child = children[ctx.childIndex];
+        while (childIndex < children.length) {
+          const child = children[childIndex];
           if (
             child.nodeType === Node.COMMENT_NODE &&
             (child as Comment).textContent === "stax-slot"
           ) {
             marker = child as Comment;
-            ctx.childIndex++;
+            childIndex++;
             break;
           }
-          ctx.childIndex++;
+          childIndex++;
         }
+
+        yield* FiberRef.set(parentStackRef, advanceTop(stack, childIndex));
 
         // Fallback: create a new marker if not found
         if (!marker) {
@@ -445,9 +496,104 @@ export const createHydrationRenderer = (
             }),
         };
       }),
+
+    renderConcurrent: <A, E, R>(
+      children: ReadonlyArray<Effect.Effect<A, E, R>>,
+    ): Effect.Effect<ReadonlyArray<A>, E, R> =>
+      Effect.gen(function* () {
+        // Pre-reserve one slice per child in the current parent frame.
+        // Each forked fiber gets its own parent-stack view starting at
+        // its slice, so concurrent `createNode` calls don't race on a
+        // shared `childIndex`.
+        const stack = yield* FiberRef.get(parentStackRef);
+        const ctx = topOf(stack);
+        const sliceStarts = carveSlices(
+          ctx.parent.childNodes,
+          ctx.childIndex,
+          children.length,
+        );
+        return yield* Effect.forEach(
+          children,
+          (child, i) =>
+            child.pipe(
+              Effect.locally(
+                parentStackRef,
+                advanceTop(stack, sliceStarts[i] ?? ctx.childIndex),
+              ),
+            ),
+          { concurrency: "unbounded" },
+        );
+      }),
   };
 
   return renderer;
+};
+
+/**
+ * Pre-scan `childNodes` starting at `startCursor` to find the starting
+ * cursor position for each of `count` logical child slots.
+ *
+ * A slot is one "logical" child of the forked set — typically a single
+ * element or text node, with whitespace text skipped as leading padding.
+ * A sentinel-anchored control (`<!--$stax-N-->…<!--/stax-N-->`) counts
+ * as one slot and consumes everything from its start sentinel to its
+ * matching end sentinel (inclusive). This matches how
+ * `combineChildren`'s callers map one child Effect to one top-level
+ * sibling in the SSR output.
+ *
+ * Fragments (`$.fragment`) that return more than one top-level node
+ * from a single child Effect are not supported inside a barrier
+ * subtree — the slice reservation assumes a 1:1 child-to-slot mapping.
+ */
+const carveSlices = (
+  nodes: NodeListOf<ChildNode>,
+  startCursor: number,
+  count: number,
+): number[] => {
+  const starts: number[] = [];
+  let i = startCursor;
+  while (starts.length < count && i < nodes.length) {
+    // Skip leading whitespace text to find the slot's actual start.
+    while (i < nodes.length && isWhitespaceText(nodes[i])) i++;
+    if (i >= nodes.length) break;
+    starts.push(i);
+    i = advancePastOneSlot(nodes, i);
+  }
+  // If we ran out of real nodes before placing every child, pad with
+  // the end-of-list — those children will mismatch on their own
+  // `createNode` scan and fall back to element construction.
+  while (starts.length < count) starts.push(nodes.length);
+  return starts;
+};
+
+const isWhitespaceText = (node: Node): boolean =>
+  node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() === "";
+
+const advancePastOneSlot = (
+  nodes: NodeListOf<ChildNode>,
+  i: number,
+): number => {
+  const node = nodes[i];
+  if (
+    node.nodeType === Node.COMMENT_NODE &&
+    (node.textContent ?? "").startsWith("$stax-")
+  ) {
+    const endMarker = "/" + (node.textContent ?? "").slice(1);
+    for (let j = i + 1; j < nodes.length; j++) {
+      const other = nodes[j];
+      if (
+        other.nodeType === Node.COMMENT_NODE &&
+        other.textContent === endMarker
+      ) {
+        return j + 1;
+      }
+    }
+    // No matching end sentinel found — treat the start sentinel as
+    // consuming only itself; callers will hit a mismatch on their
+    // slot renders.
+    return i + 1;
+  }
+  return i + 1;
 };
 
 /**

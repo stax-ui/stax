@@ -2,6 +2,8 @@
 export {
   defineBarrier,
   BarrierAbandoned,
+  LateParticipation,
+  ConcurrentChildrenCtx,
   type Barrier,
   type BarrierFactory,
   type BarrierTag,
