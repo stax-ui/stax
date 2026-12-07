@@ -78,7 +78,7 @@
  * @module
  */
 
-import { Context, Deferred, Effect, Option, Ref } from "effect";
+import { Context, Data, Deferred, Effect, Option, Ref } from "effect";
 
 import { RendererContext } from "./Renderer.js";
 
@@ -103,10 +103,9 @@ export class ConcurrentChildrenCtx extends Context.Tag(
  * every sibling failed, the enclosing scope closed, or (future) the
  * dev-mode deadlock watchdog fired.
  */
-export class BarrierAbandoned {
-  readonly _tag = "BarrierAbandoned" as const;
-  constructor(readonly reason: string) {}
-}
+export class BarrierAbandoned extends Data.TaggedError("BarrierAbandoned")<{
+  readonly reason: string;
+}> {}
 
 /**
  * Raised from `participate` when the barrier has already released.
@@ -128,10 +127,9 @@ export class BarrierAbandoned {
  * 3. If you need participants under a shared layout node, render that
  *    layer concurrently rather than through a sequential container.
  */
-export class LateParticipation {
-  readonly _tag = "LateParticipation" as const;
-  constructor(readonly name: string) {}
-}
+export class LateParticipation extends Data.TaggedError("LateParticipation")<{
+  readonly barrierName: string;
+}> {}
 
 /**
  * A handle a descendant uses to interact with its sibling barrier.
@@ -240,7 +238,7 @@ export const defineBarrier = <S>(name: string): BarrierFactory<S> => {
         Effect.gen(function* () {
           const already = yield* Ref.get(resolved);
           if (already) {
-            return yield* Effect.fail(new LateParticipation(name));
+            return yield* new LateParticipation({ barrierName: name });
           }
           if (update) yield* Ref.update(shape, update);
         });

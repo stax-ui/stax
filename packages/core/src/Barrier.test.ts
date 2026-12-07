@@ -301,8 +301,8 @@ describe("Barrier", () => {
   });
 
   it("LateParticipation carries the barrier name", () => {
-    const err = new LateParticipation("MyField");
+    const err = new LateParticipation({ barrierName: "MyField" });
     expect(err._tag).toBe("LateParticipation");
-    expect(err.name).toBe("MyField");
+    expect(err.barrierName).toBe("MyField");
   });
 });
