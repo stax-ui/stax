@@ -2,6 +2,8 @@
 export {
   defineBarrier,
   BarrierAbandoned,
+  LateParticipation,
+  ConcurrentChildrenCtx,
   type Barrier,
   type BarrierFactory,
   type BarrierTag,
@@ -47,7 +49,12 @@ export { Ref } from "./Ref.js";
 
 // Renderer
 export type { Slot } from "./Renderer.js";
-export { Renderer, RendererContext } from "./Renderer.js";
+export {
+  Renderer,
+  RendererContext,
+  getSlotHint,
+  setSlotHint,
+} from "./Renderer.js";
 
 // Element
 export type { Element, SingleRoot, SingleRootElement } from "./Element.js";

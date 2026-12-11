@@ -281,6 +281,29 @@ export interface Renderer<Node> {
    * Returns a Slot with a marker node and methods to set/clear content.
    */
   readonly createSlot: () => Effect.Effect<Slot<Node>>;
+
+  /**
+   * Render `children` as concurrent sibling fibers under the current
+   * parent, resolving to their results in input order. Called by
+   * `combineChildren` when the host has indicated concurrent children
+   * are needed (e.g. inside a barrier subtree, via
+   * {@link ConcurrentChildrenCtx}).
+   *
+   * Non-hydration renderers (DOM mount, SSR) implement this as a plain
+   * `Effect.forEach(children, identity, { concurrency: "unbounded" })` —
+   * their `finalizeNode` is a no-op so they don't maintain any
+   * per-fiber cursor state, and `Effect.forEach` preserves result-array
+   * order regardless of fiber scheduling.
+   *
+   * The hydration renderer must do more work: before forking, it scans
+   * the current parent's `childNodes` to carve one cursor slice per
+   * input child, and hands each forked fiber its own parent-stack view
+   * positioned at the start of that child's slice. This keeps
+   * concurrent `createNode` calls from racing on a shared `childIndex`.
+   */
+  readonly renderConcurrent: <A, E, R>(
+    children: ReadonlyArray<Effect.Effect<A, E, R>>,
+  ) => Effect.Effect<ReadonlyArray<A>, E, R>;
 }
 
 /**
@@ -291,6 +314,38 @@ export class RendererContext extends Context.Tag("@stax-ui/Renderer")<
   RendererContext,
   Renderer<unknown>
 >() {}
+
+/**
+ * Side-table of per-Effect "slot hint" counts. A slot hint tells
+ * {@link Renderer.renderConcurrent} how many top-level DOM nodes a child
+ * Effect will emit when it runs, so the hydration carver can advance
+ * past the right number of nodes before anchoring the next sibling.
+ *
+ * Only Effects that emit something other than 1 top-level node need a
+ * hint — the default is 1. `$.fragment(A, B, C)` registers a hint of 3
+ * on its returned Effect; empty fragments register 0. Pipeline wrappers
+ * that `collect` puts around participants read the inner Effect's hint
+ * and copy it onto the wrapped Effect so hydration still sees it.
+ *
+ * Kept as a `WeakMap` keyed by Effect instance so attaching a hint is
+ * side-effect-free and garbage-collected with the Effect itself.
+ */
+const slotHints = new WeakMap<object, number>();
+
+/**
+ * Register `count` top-level slots for `effect`'s hydration footprint.
+ * See {@link slotHints} for the rationale.
+ */
+export const setSlotHint = (effect: object, count: number): void => {
+  slotHints.set(effect, count);
+};
+
+/**
+ * Read the slot hint for `effect`. Defaults to `1` — an unmarked child
+ * Effect is assumed to emit a single top-level node.
+ */
+export const getSlotHint = (effect: object): number =>
+  slotHints.get(effect) ?? 1;
 
 /**
  * Renderer namespace containing the interface and context.
