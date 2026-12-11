@@ -200,6 +200,8 @@ Field.Root(
 
 Outside a barrier subtree, element children render sequentially (the default, no fiber-fork cost). The switch is driven by a marker service (`ConcurrentChildrenCtx`) that `collect` provides to its subtree.
 
+Fragments (`$.fragment(Label, Control)`) work too. `$.fragment` carries its top-level child count as a hydration slot hint on the returned Effect; the carver reserves that many slots for it so the sibling right after a fragment is anchored past the fragment's full footprint. Nested fragments compose through the same hint (`$.fragment(A, $.fragment(B, C))` → 3 slots).
+
 ## LateParticipation
 
 `participate` is synchronous — it just writes to the shared shape. If it is called **after** the barrier has already released, it fails with `LateParticipation`. In practice this only shows up when a participant's turn arrives truly out of band — for example, a participant inside an `Effect.async` boundary (or scheduled on a later microtask) under a barrier that's already fired release. The common nested-layout trap is no longer one: concurrent sibling rendering inside the barrier subtree ensures every participant lands its write first.
@@ -217,8 +219,6 @@ import { LateParticipation } from "@stax-ui/core";
     // No `released` read — this fiber just contributes and returns.
   });
   ```
-
-- **Fragments are not sliced.** A single child Effect that returns a `$.fragment` of multiple top-level nodes inside a barrier subtree is not supported during hydration — the hydration cursor-slice reservation assumes 1:1 child-to-slot mapping. Wrap the fragment in an element, or keep the participants as direct children of `collect`.
 
 ## Rules of Thumb
 

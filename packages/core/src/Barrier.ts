@@ -80,7 +80,7 @@
 
 import { Context, Data, Deferred, Effect, Option, Ref } from "effect";
 
-import { RendererContext } from "./Renderer.js";
+import { getSlotHint, RendererContext, setSlotHint } from "./Renderer.js";
 
 /**
  * Marker service that tells `combineChildren` (and any other
@@ -273,17 +273,21 @@ export const defineBarrier = <S>(name: string): BarrierFactory<S> => {
           return yield* Deferred.await(releasedDef);
         });
         const bar: Barrier<S> = { participate, released };
-        prepared.push(
-          child.pipe(
-            Effect.provideService(Tag, bar),
-            Effect.provideService(ConcurrentChildrenCtx, true as const),
-            Effect.ensuring(
-              Ref.get(parked).pipe(
-                Effect.flatMap((p) => (p ? Effect.void : decrement)),
-              ),
+        const wrapped = child.pipe(
+          Effect.provideService(Tag, bar),
+          Effect.provideService(ConcurrentChildrenCtx, true as const),
+          Effect.ensuring(
+            Ref.get(parked).pipe(
+              Effect.flatMap((p) => (p ? Effect.void : decrement)),
             ),
           ),
         );
+        // Carry the child's slot hint through the pipe wrapper so the
+        // hydration carver reserves the right number of top-level slots
+        // (e.g. a `$.fragment(A, B)` child registers a hint of 2).
+        const hint = getSlotHint(child as object);
+        if (hint !== 1) setSlotHint(wrapped, hint);
+        prepared.push(wrapped);
       }
 
       const rendererOpt = yield* Effect.serviceOption(RendererContext);

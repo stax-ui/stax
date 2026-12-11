@@ -61,11 +61,14 @@ subtree render their children concurrently.
 `participate`'s return value needs the second line. No change needed for
 layout wrappers around participants — they now work.
 
-**Known limitation:** inside a barrier subtree, a single child Effect
-that returns a `$.fragment` of multiple top-level nodes can't be
-hydrated — the slice reservation assumes one top-level sibling per
-child. Wrap the fragment in an element or keep the participants as
-direct children of `collect`.
+**Fragments work.** `$.fragment` now carries its top-level child
+count as a slot hint (`getSlotHint`/`setSlotHint`, exported from
+`@stax-ui/core`) on the returned Effect; the hydration carver reserves
+that many slots for it so the sibling after a fragment is anchored
+past the fragment's full footprint. Nested fragments compose through
+the same hint. `collect` propagates the hint through its pipe
+wrapper so a fragment direct-child of `collect` works the same as a
+fragment nested under a layout wrapper.
 
 Doc update in `apps/docs/content/04-reactivity/05-sibling-coordination.md`
 covers the new patterns in detail.

@@ -4,7 +4,7 @@
 
 import { Effect, FiberRef, Stream } from "effect";
 
-import { Readable, type Renderer, type Slot } from "@stax-ui/core";
+import { getSlotHint, Readable, type Renderer, type Slot } from "@stax-ui/core";
 
 import type { HydrateOptions } from "./index.js";
 
@@ -505,12 +505,19 @@ export const createHydrationRenderer = (
         // Each forked fiber gets its own parent-stack view starting at
         // its slice, so concurrent `createNode` calls don't race on a
         // shared `childIndex`.
+        //
+        // A child Effect may carry a slot hint — the number of top-level
+        // DOM nodes it emits. Fragments (`$.fragment(A, B, C)` → 3) are
+        // the main case; a plain element defaults to 1. The carver
+        // advances by each child's hint so the next sibling fiber is
+        // anchored past the fragment's full footprint.
         const stack = yield* FiberRef.get(parentStackRef);
         const ctx = topOf(stack);
+        const slotCounts = children.map((c) => getSlotHint(c as object));
         const sliceStarts = carveSlices(
           ctx.parent.childNodes,
           ctx.childIndex,
-          children.length,
+          slotCounts,
         );
         return yield* Effect.forEach(
           children,
@@ -531,38 +538,38 @@ export const createHydrationRenderer = (
 
 /**
  * Pre-scan `childNodes` starting at `startCursor` to find the starting
- * cursor position for each of `count` logical child slots.
+ * cursor position for each child slot, given each child's top-level
+ * slot count.
  *
- * A slot is one "logical" child of the forked set — typically a single
- * element or text node, with whitespace text skipped as leading padding.
- * A sentinel-anchored control (`<!--$stax-N-->…<!--/stax-N-->`) counts
- * as one slot and consumes everything from its start sentinel to its
- * matching end sentinel (inclusive). This matches how
- * `combineChildren`'s callers map one child Effect to one top-level
- * sibling in the SSR output.
+ * A single "slot unit" is one element or text node, with whitespace text
+ * skipped as leading padding; a sentinel-anchored control
+ * (`<!--$stax-N-->…<!--/stax-N-->`) counts as one slot unit and consumes
+ * everything from its start sentinel to its matching end sentinel.
  *
- * Fragments (`$.fragment`) that return more than one top-level node
- * from a single child Effect are not supported inside a barrier
- * subtree — the slice reservation assumes a 1:1 child-to-slot mapping.
+ * `slotCounts[i]` is how many slot units child `i` will emit. A plain
+ * element is 1; `$.fragment(A, B, C)` is 3; nested fragments contribute
+ * their recursive total. The carver advances past `slotCounts[i]` units
+ * before placing child `i+1`, so a fragment child's full footprint is
+ * skipped before the next sibling's cursor is anchored.
  */
 const carveSlices = (
   nodes: NodeListOf<ChildNode>,
   startCursor: number,
-  count: number,
+  slotCounts: readonly number[],
 ): number[] => {
   const starts: number[] = [];
   let i = startCursor;
-  while (starts.length < count && i < nodes.length) {
-    // Skip leading whitespace text to find the slot's actual start.
+  for (const count of slotCounts) {
+    // Skip leading whitespace text to find this child's start.
     while (i < nodes.length && isWhitespaceText(nodes[i])) i++;
-    if (i >= nodes.length) break;
-    starts.push(i);
-    i = advancePastOneSlot(nodes, i);
+    starts.push(i < nodes.length ? i : nodes.length);
+    for (let c = 0; c < count && i < nodes.length; c++) {
+      // Skip whitespace between this child's own slot units too.
+      while (i < nodes.length && isWhitespaceText(nodes[i])) i++;
+      if (i >= nodes.length) break;
+      i = advancePastOneSlot(nodes, i);
+    }
   }
-  // If we ran out of real nodes before placing every child, pad with
-  // the end-of-list — those children will mismatch on their own
-  // `createNode` scan and fall back to element construction.
-  while (starts.length < count) starts.push(nodes.length);
   return starts;
 };
 

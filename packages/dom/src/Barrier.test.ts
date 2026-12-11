@@ -63,7 +63,7 @@ describe("Barrier (Field compound e2e)", () => {
     });
 
   type FieldChild = Effect.Effect<
-    HTMLElement | SVGElement,
+    HTMLElement | SVGElement | DocumentFragment,
     BarrierAbandoned | LateParticipation,
     Scope.Scope | BarrierTag<FieldCtx> | RendererContext
   >;
@@ -157,6 +157,54 @@ describe("Barrier (Field compound e2e)", () => {
     expect(input.id).toBe("signup-email");
     expect(input.getAttribute("aria-describedby")).toBe(desc.id);
     expect(root.querySelector("div.row")?.children).toHaveLength(2);
+  });
+
+  it("hydrates a Field whose participants sit inside a $.fragment", async () => {
+    // Fragment emits N top-level nodes from one child Effect. Without
+    // slot hints the carver would reserve 1 slot for the fragment, so
+    // the sibling right after it (Description here) would get anchored
+    // at the fragment's second node — guaranteed mismatch cascade.
+    // With the fragment-arity hint, the carver reserves N slots and
+    // Description's fiber starts cleanly after the fragment's footprint.
+    const tree = () =>
+      Root(
+        {},
+        $.fragment(
+          Label("Email"),
+          Control({ id: "signup-email", type: "email" }),
+        ),
+        Description("We'll never share it."),
+      ).pipe(Effect.orDie);
+
+    const html = await Effect.runPromise(
+      Effect.scoped(renderToString(tree())).pipe(
+        Effect.provide(makeIdGeneratorLayer()),
+      ),
+    );
+
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    document.body.appendChild(container);
+
+    try {
+      const mismatches: string[] = [];
+      await hydrate(tree(), container, {
+        layers: makeIdGeneratorLayer(),
+        onMismatch: (msg) => mismatches.push(msg),
+      });
+
+      expect(mismatches).toEqual([]);
+
+      const label = container.querySelector("label")!;
+      const input = container.querySelector("input")!;
+      const desc = container.querySelector("p")!;
+
+      expect(label.getAttribute("for")).toBe("signup-email");
+      expect(input.id).toBe("signup-email");
+      expect(input.getAttribute("aria-describedby")).toBe(desc.id);
+    } finally {
+      document.body.removeChild(container);
+    }
   });
 
   it("hydrates a Field with a layout wrapper without mismatching", async () => {

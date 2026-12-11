@@ -7,9 +7,11 @@ import { Effect, Option, Stream } from "effect";
 
 import {
   ConcurrentChildrenCtx,
+  getSlotHint,
   MergePropsCtx,
   Readable,
   RendererContext,
+  setSlotHint,
   type SingleRoot,
 } from "@stax-ui/core";
 
@@ -963,9 +965,54 @@ const makeElementFactory = <K extends keyof HTMLElementTagNameMap>(
 };
 
 /**
+ * Count the top-level DOM nodes a `$.fragment(...rawChildren)` call
+ * will emit, mirroring {@link normalizeChildren}'s classification:
+ *
+ * - `null`/`boolean` contribute 0 (ignored).
+ * - A nested array recurses.
+ * - Strings, numbers, and `Readable<string | number>` each become one
+ *   text node (reactive text may be wrapped in a `<span>` — still one
+ *   top-level slot).
+ * - Any other Effect is assumed to emit 1 top-level node unless it
+ *   carries a slot hint of its own — typically another fragment.
+ *
+ * Returning `n !== 1` here is what tells the hydration carver to
+ * reserve `n` slots for this fragment instead of 1.
+ */
+const countFragmentSlots = (
+  rawChildren: ReadonlyArray<ChildInput<unknown, unknown>>,
+): number => {
+  let n = 0;
+  for (const item of rawChildren) {
+    if (item == null || typeof item === "boolean") continue;
+    if (Array.isArray(item)) {
+      n += countFragmentSlots(
+        item as ReadonlyArray<ChildInput<unknown, unknown>>,
+      );
+      continue;
+    }
+    if (
+      typeof item === "string" ||
+      typeof item === "number" ||
+      Readable.isReadable(item)
+    ) {
+      n += 1;
+      continue;
+    }
+    n += getSlotHint(item as object);
+  }
+  return n;
+};
+
+/**
  * {@link FragmentFactory} — build a `DocumentFragment` whose children
  * are the arguments. See {@link FragmentFactory}'s JSDoc for the full
  * contract (call shapes, `MergePropsCtx` boundary, hydration safety).
+ *
+ * The returned Effect carries a hydration slot hint equal to its total
+ * top-level child-node count (recursive through nested fragments), so a
+ * `$.fragment(Label, Control)` child inside a barrier subtree reserves
+ * two cursor slots instead of one.
  */
 export const fragment: FragmentFactory = (<E = never, R = never>(
   ...args: unknown[]
@@ -974,7 +1021,12 @@ export const fragment: FragmentFactory = (<E = never, R = never>(
   // children, matching $.tag's variadic and forwarded-array forms.
   const rawChildren = args as ReadonlyArray<ChildInput<E, R>>;
   const normalized = normalizeChildren<E, R>(rawChildren);
-  return createFragmentElement(combineChildren(normalized));
+  const effect = createFragmentElement(combineChildren(normalized));
+  const slots = countFragmentSlots(
+    rawChildren as ReadonlyArray<ChildInput<unknown, unknown>>,
+  );
+  if (slots !== 1) setSlotHint(effect, slots);
+  return effect;
 }) as FragmentFactory;
 
 /**

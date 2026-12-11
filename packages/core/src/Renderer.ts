@@ -316,6 +316,38 @@ export class RendererContext extends Context.Tag("@stax-ui/Renderer")<
 >() {}
 
 /**
+ * Side-table of per-Effect "slot hint" counts. A slot hint tells
+ * {@link Renderer.renderConcurrent} how many top-level DOM nodes a child
+ * Effect will emit when it runs, so the hydration carver can advance
+ * past the right number of nodes before anchoring the next sibling.
+ *
+ * Only Effects that emit something other than 1 top-level node need a
+ * hint — the default is 1. `$.fragment(A, B, C)` registers a hint of 3
+ * on its returned Effect; empty fragments register 0. Pipeline wrappers
+ * that `collect` puts around participants read the inner Effect's hint
+ * and copy it onto the wrapped Effect so hydration still sees it.
+ *
+ * Kept as a `WeakMap` keyed by Effect instance so attaching a hint is
+ * side-effect-free and garbage-collected with the Effect itself.
+ */
+const slotHints = new WeakMap<object, number>();
+
+/**
+ * Register `count` top-level slots for `effect`'s hydration footprint.
+ * See {@link slotHints} for the rationale.
+ */
+export const setSlotHint = (effect: object, count: number): void => {
+  slotHints.set(effect, count);
+};
+
+/**
+ * Read the slot hint for `effect`. Defaults to `1` — an unmarked child
+ * Effect is assumed to emit a single top-level node.
+ */
+export const getSlotHint = (effect: object): number =>
+  slotHints.get(effect) ?? 1;
+
+/**
  * Renderer namespace containing the interface and context.
  */
 export const Renderer = {
